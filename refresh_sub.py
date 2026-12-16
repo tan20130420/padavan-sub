@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-refresh_sub.py —— 从一堆免费订阅源里捞 ss 节点，真跑一遍筛出能用的，
-生成一份 Padavan 路由器能直接订阅的文件。
+refresh_sub.py —— 从一堆免费订阅源里捞 ss 节点，生成一份 Padavan 能订阅的文件。
 
-流程：抓 → 解析 ss:// → 过滤加密方式 → 去重 → xray 起 socks5 真发 HTTPS 请求
-     → 按延迟排序取前 N 个 → 输出 sub.txt（base64 订阅）+ sub_plain.txt（明文）
+策略（重要）：
+  GitHub Actions 的测点在国外，测出来的是「美国能不能连上这个节点」，
+  跟「国内能不能用」不是一回事。所以默认 --mode pool：
+  存量池（SOURCES 第 1 项，人工验证过国内可用）直接入选，不在国外重测；
+  免费源只在存量池有空位或抓取失败时补位。
 
 用法：
-  python3 refresh_sub.py                      # 用脚本里 SOURCES 默认源
-  python3 refresh_sub.py -n 15                # 只要前 15 个可用节点
-  python3 refresh_sub.py --max-test 60        # 最多测 60 个候选（省时间）
-  python3 refresh_sub.py --sources my.txt     # 自己列源，一行一个
-  python3 refresh_sub.py --xray ./xray        # 指定 xray 路径
+  python3 refresh_sub.py                      # 默认 pool 模式
+  python3 refresh_sub.py --mode mixed         # 存量池 + 免费源测出的补位
+  python3 refresh_sub.py --mode free          # 只走免费源（会删掉存量池）
+  python3 refresh_sub.py --max-test 60 -n 8
+  python3 refresh_sub.py --sources my.txt --xray ./xray
 
-依赖：python3、curl、xray（Xray-core）。Windows 下命令是 python + curl.exe（Win10 自带）。
+依赖：python3、curl、xray（Xray-core）。
 """
 
 import argparse
@@ -34,13 +36,11 @@ import urllib.request
 from urllib.parse import unquote
 
 # ----------------------------------------------------------------------------
-# 源列表：这些都是「固定 URL」，路由器可以直接长期订阅
+# 源列表：第 1 项是存量池，其余是免费公开源
 # 带日期变量的源（如 xxx/sub/20261102-v2ray.txt）不适合，别放进来
 # ----------------------------------------------------------------------------
 SOURCES = [
-    # 自己的存量池（当前在用的那批，先测它们，挂了才靠下面的源补新的）
     "https://aka.doubaocdn.com/s/SiXPzjEEBM",
-    # 免费公开源（多为国外节点，量大但死亡率高）
     "https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub",
     "https://cdn.jsdelivr.net/gh/free18/v2ray@main/v.txt",
     "https://www.ermao.net/sub/v2ray/ermao.net",
@@ -64,8 +64,8 @@ SUPPORTED_METHODS = {
 }
 
 SS_RE = re.compile(r"ss://[^\s\"'<>]+")
-# 走 443 + TLS，一次性验证「端口通」和「HTTPS 能转发」两件事。
-# 之前 xrayvip 那批就是 http 204 通过、https 全挂，所以必须用 https 测。
+# 走 443 + TLS，一次性验证「端口通」和「HTTPS 能转发」。
+# xrayvip 那批就是 80 端口 204 正常、443 全挂，用 http 测会全部误判为可用。
 TEST_URL = "https://www.gstatic.com/generate_204"
 
 
@@ -207,6 +207,8 @@ def test_node(args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sources", help="自定义源清单文件（一行一个 URL）")
+    ap.add_argument("--mode", choices=["pool", "mixed", "free"], default="pool",
+                    help="pool=只用存量池(默认) / mixed=存量池+免费源补位 / free=只用免费源")
     ap.add_argument("-n", "--top", type=int, default=12, help="最终保留几个节点（默认 12）")
     ap.add_argument("--max-test", type=int, default=150, help="最多测多少个候选（默认 150）")
     ap.add_argument("--workers", type=int, default=8, help="并发（默认 8）")
@@ -242,46 +244,55 @@ def main():
             if key in seen:
                 continue
             seen.add(key)
-            n["prio"] = 0 if i == 1 else 1   # 第 1 个源是自建存量池，优先重测
+            n["prio"] = 0 if i == 1 else 1   # 第 1 个源 = 存量池
             nodes.append(n)
             cnt += 1
         print(f"      ({i}) +{cnt:3d}  {src[:60]}")
 
     print(f"      去重后可用格式的 ss 节点共 {len(nodes)} 个")
-
     if not nodes:
         sys.exit("一个 ss 节点都没抓到，检查源是否失效")
 
-    # ---- 2. 抽样测试（免费源死节点多，测全量太慢）----
-    random.shuffle(nodes)
-    nodes.sort(key=lambda x: x.get("prio", 1))   # 存量池优先，其余随机
-    cand = nodes[:max(1, args.max_test)]
-    print(f"[2/4] 真实连通性测试 {len(cand)} 个（并发 {args.workers}，"
-          f"每个 {args.timeout}s，测 {TEST_URL}）")
+    # ---- 2. 选节点 ----
+    pool = [n for n in nodes if n.get("prio") == 0]
+    others = [n for n in nodes if n.get("prio") != 0]
 
-    tasks = [(n, args.base_port + i, args.xray, args.timeout, TEST_URL)
-             for i, n in enumerate(cand)]
-    good, done = [], 0
-    with cf.ThreadPoolExecutor(max_workers=args.workers) as ex:
-        for node, ok, cost, info in ex.map(test_node, tasks):
-            done += 1
-            print(f"      [{done}/{len(cand)}] {'OK ' if ok else '   '}"
-                  f"{node['host']}:{node['port']:<6} {cost:5.1f}s {info}")
-            if ok:
-                good.append((node, cost))
+    chosen = []
+    if args.mode in ("pool", "mixed") and pool:
+        chosen = [(n, 0.0) for n in pool[:args.top]]
+        print(f"[2/4] 存量池直通 {len(chosen)} 个（国内已验证，不在国外测点重测）")
+    elif args.mode != "free":
+        print("[2/4] 存量池抓不到（可能短链过期），改用免费源")
 
-    good.sort(key=lambda x: x[1])
-    good = good[:args.top]
-    print(f"[3/4] 可用 {len(good)} 个（已按延迟排序取前 {args.top}）")
-    if not good:
-        sys.exit("这一轮没有能出网的节点。免费源就是这样，过一会儿再跑一次。")
+    slots = args.top - len(chosen)
+    if slots > 0 and others:
+        random.shuffle(others)
+        cand = others[:max(1, args.max_test)]
+        print(f"[2/4] 连通性测试 {len(cand)} 个（并发 {args.workers}，"
+              f"每个 {args.timeout}s，测 {TEST_URL}）")
+        tasks = [(n, args.base_port + i, args.xray, args.timeout, TEST_URL)
+                 for i, n in enumerate(cand)]
+        ok_nodes, done = [], 0
+        with cf.ThreadPoolExecutor(max_workers=args.workers) as ex:
+            for node, ok, cost, info in ex.map(test_node, tasks):
+                done += 1
+                print(f"      [{done}/{len(cand)}] {'OK ' if ok else '   '}"
+                      f"{node['host']}:{node['port']:<6} {cost:5.1f}s {info}")
+                if ok:
+                    ok_nodes.append((node, cost))
+        ok_nodes.sort(key=lambda x: x[1])
+        chosen += ok_nodes[:slots]
+
+    print(f"[3/4] 本轮入选 {len(chosen)} 个")
+    if not chosen:
+        sys.exit("这一轮没选出节点：存量池抓不到，免费源也没测出能用的")
 
     # ---- 3. 输出 ----
     os.makedirs(args.outdir, exist_ok=True)
     plain = os.path.join(args.outdir, "sub_plain.txt")
     sub = os.path.join(args.outdir, "sub.txt")
     lines = []
-    for node, _ in good:
+    for node, _ in chosen:
         host = node["host"]
         userinfo = base64.b64encode(
             f"{node['method']}:{node['password']}".encode()).decode().rstrip("=")
@@ -297,8 +308,9 @@ def main():
 
     print(f"[4/4] 输出：{sub}（base64，路由器直接订阅）")
     print(f"            {plain}（明文，方便自己看）")
-    for node, cost in good:
-        print(f"  {cost:5.2f}s  {node['host']}:{node['port']}  {node['method']}")
+    for node, cost in chosen:
+        tag = "存量池" if cost == 0.0 else f"{cost:5.2f}s"
+        print(f"  {tag:>8}  {node['host']}:{node['port']}  {node['method']}")
 
 
 if __name__ == "__main__":
