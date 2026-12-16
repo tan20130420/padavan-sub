@@ -3,14 +3,13 @@
 """
 refresh_sub.py —— 维护一份 Padavan 能直接订阅的 ss 节点列表（sub.txt / sub_plain.txt）。
 
-为什么这么设计：
-  1. GitHub Actions 的测点在国外，测的是「美国能不能连上」，不等于「国内能不能用」。
-     所以默认 --mode pool：存量池（pool.txt）直接入选，不在海外重测。
-  2. aka 那种短链对海外 IP 不一定可访，所以存量池同时落一份在仓库里的 pool.txt，
-     两个都读，哪个能读到用哪个。
+源分三类：
+  1. 存量池：pool.txt（仓库里，节点原文）+ aka 短链兜底 —— 直通，不在海外重测
+  2. sources.txt：你自己往里加的订阅地址，一行一个 —— 枚举节点也直通
+  3. FREE_SOURCES：免费公开源 —— 只在 mixed/free 模式下拿海外测点跑一圈补位
 
 模式：
-  pool   （默认）pool.txt / aka 短链 直通，不在海外测
+  pool   （默认）存量池 + sources.txt 直通
   mixed  存量池直通 + 免费源测过的补位
   free   只走免费源（会删掉存量池）
 
@@ -39,6 +38,8 @@ import time
 import urllib.request
 from urllib.parse import unquote
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 # ----------------------------------------------------------------------------
 # 存量池：仓库里的 pool.txt 最可靠；aka 短链作为线上更新渠道，海外不一定能取
 # ----------------------------------------------------------------------------
@@ -46,6 +47,9 @@ POOL_SOURCES = [
     "pool.txt",
     "https://aka.doubaocdn.com/s/SiXPzjEEBM",
 ]
+
+# 你自己后续添加的订阅地址（一行一个），节点直通
+EXTRA_SOURCES_FILE = "sources.txt"
 
 # 免费公开源（只能证明「海外能连」，国内能否用不保证，默认不参与）
 FREE_SOURCES = [
@@ -152,7 +156,8 @@ def fetch(src: str, timeout=25) -> str:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
     else:
-        with open(src, "rb") as f:
+        p = src if os.path.isabs(src) else os.path.join(HERE, src)
+        with open(p, "rb") as f:
             raw = f.read()
     text = raw.decode("utf-8", errors="ignore")
     if "ss://" not in text:                      # 整份 base64 的订阅
@@ -160,6 +165,19 @@ def fetch(src: str, timeout=25) -> str:
         if dec and "ss://" in dec:
             text = dec
     return text
+
+
+def read_extra_sources():
+    p = os.path.join(HERE, EXTRA_SOURCES_FILE)
+    if not os.path.exists(p):
+        return []
+    out = []
+    with open(p, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.append(line)
+    return out
 
 
 def make_cfg(node, port):
@@ -224,12 +242,12 @@ def main():
     ap.add_argument("--sources", help="自定义源清单文件（一行一个 URL，全部当免费源）")
     ap.add_argument("--mode", choices=["pool", "mixed", "free"], default="pool",
                     help="pool=只用存量池(默认) / mixed=存量池+免费源补位 / free=只用免费源")
-    ap.add_argument("-n", "--top", type=int, default=12, help="最终保留几个节点（默认 12）")
+    ap.add_argument("-n", "--top", type=int, default=12, help="最终最多保留几个节点（默认 12）")
     ap.add_argument("--max-test", type=int, default=150, help="最多测多少个候选（默认 150）")
     ap.add_argument("--workers", type=int, default=8, help="并发（默认 8）")
     ap.add_argument("--timeout", type=int, default=8, help="单节点超时（默认 8s）")
-    ap.add_argument("--xray", default="./xray", help="xray 可执行文件路径")
-    ap.add_argument("--outdir", default=".", help="输出目录")
+    ap.add_argument("--xray", default=os.path.join(HERE, "xray"), help="xray 可执行文件路径")
+    ap.add_argument("--outdir", default=HERE, help="输出目录")
     ap.add_argument("--base-port", type=int, default=20000)
     args = ap.parse_args()
 
@@ -243,7 +261,12 @@ def main():
     elif args.mode == "free":
         src_list = [(s, 1) for s in FREE_SOURCES]
     else:
-        src_list = [(s, 0) for s in POOL_SOURCES] + [(s, 1) for s in FREE_SOURCES]
+        extras = read_extra_sources()
+        src_list = ([(s, 0) for s in POOL_SOURCES]
+                    + [(s, 0) for s in extras]
+                    + [(s, 1) for s in FREE_SOURCES])
+        if extras:
+            print(f"[0] sources.txt 里有 {len(extras)} 个你添加的订阅地址")
 
     # ---- 1. 抓取 ----
     nodes, seen = [], set()
@@ -278,12 +301,12 @@ def main():
 
     chosen = []
     if args.mode in ("pool", "mixed") and pool:
-        chosen = [(n, 0.0) for n in pool[:args.top]]
-        print(f"[2/4] 存量池直通 {len(chosen)} 个（国内已验证，不在海外重测）")
+        chosen = [(n, 0.0) for n in pool]
+        print(f"[2/4] 存量池 + sources.txt 直通 {len(chosen)} 个（国内已验证，不在海外重测）")
     elif args.mode != "free":
         print("[2/4] 存量池为空，退到免费源")
 
-    slots = args.top - len(chosen)
+    slots = max(0, args.top - len(chosen))
     if slots > 0 and others:
         random.shuffle(others)
         cand = others[:max(1, args.max_test)]
