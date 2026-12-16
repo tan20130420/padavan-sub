@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "17 */6 * * *"      # 每 6 小时跑一次
   workflow_dispatch:             # 也可以在 Actions 页面手动点一次
+  push:                          # 改脚本/改配置时立刻跑一次（只监听这两个文件，避免自己提交自己触发）
+    paths:
+      - '.github/workflows/refresh.yml'
+      - 'refresh_sub.py'
 
 permissions:
   contents: write
