@@ -18,14 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装 xray（用来真连一遍节点）
+      - name: 安装 xray
         run: |
           curl -sSL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
           unzip -oq xray.zip xray
           chmod +x xray
 
-      - name: 抓取 + 测速 + 生成 sub.txt
-        run: python3 refresh_sub.py --max-test 220 --workers 12 --timeout 6 -n 12
+      - name: 生成 sub.txt（默认 pool 模式：存量池免测直通）
+        run: python3 refresh_sub.py --mode pool -n 12
 
       - name: 提交（内容变了才提交）
         run: |
@@ -38,3 +38,9 @@ jobs:
             git commit -m "refresh $(date -u +%FT%TZ)"
             git push
           fi
+
+      - name: 刷新 jsDelivr 缓存（否则分支 URL 最长会缓存 12 小时）
+        if: always()
+        run: |
+          curl -sS --max-time 30 "https://purge.jsdelivr.net/gh/tan20130420/padavan-sub@main/sub.txt" || true
+          curl -sS --max-time 30 "https://purge.jsdelivr.net/gh/tan20130420/padavan-sub@main/sub_plain.txt" || true
