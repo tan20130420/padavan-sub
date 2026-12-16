@@ -34,20 +34,25 @@ python3 refresh_sub.py --max-test 150 --workers 12 -n 12
 
 需要 `xray` 在同一目录（或用 `--xray` 指定）。输出 `sub.txt`（base64）和 `sub_plain.txt`（明文）。
 
-
-https://v2rayfree.cc/sub/ss.txt
-https://radarhub.top/by-protocol/shadowsocks.txt
-https://leidahub.top/by-protocol/shadowsocks.txt
-https://raw.githubusercontent.com/zengfr/free-vpn-subscribe/main/vpn_sub_shadowsocks.txt
-https://raw.githubusercontent.com/zengfr/free-vpn-subscribe/main/vpn_sub_raw_shadowsocks.txt
-https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/shadowsocks_base64.txt
-https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/shadowsocks.txt
-https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/ss.txt
-https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/shadowsocks.txt
-https://raw.githubusercontent.com/geek-spot/Free-Config/main/ss
-
 ## 限制
 
 - Padavan 只认 SS / SSR。vmess、vless、trojan、hysteria2 无法转成 ss，协议由服务器决定。
 - 免费源死亡率高，一轮 200 来个候选一般能出 3~12 个活的。
 - jsDelivr 对分支缓存最长 12 小时，路由器每 6 小时拉一次，最坏情况拿到的是 12 小时前的版本，不影响可用性。
+
+
+
+| # | 订阅地址 | 说明 |
+| --- | --- | --- |
+| 1 | https://v2rayfree.cc/sub/ss.txt | 独立站，纯 SS 订阅 |
+| 2 | https://leidahub.top/by-protocol/shadowsocks.txt | 中文站，按协议筛选的 SS |
+| 3 | https://radarhub.top/by-protocol/shadowsocks.txt | 同上（国际版域名） |
+| 4 | https://airport.netio.dpdns.org/ss/sub | 聚合站的 SS 专用订阅 |
+| # | 镜像订阅地址 |
+| --- | --- |
+| 5 | https://cdn.jsdelivr.net/gh/zengfr/free-vpn-subscribe@main/vpn_sub_shadowsocks.txt |
+| 6 | https://cdn.jsdelivr.net/gh/zengfr/free-vpn-subscribe@main/vpn_sub_raw_shadowsocks.txt |
+| 7 | https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/protocols/shadowsocks_base64.txt |
+| 8 | https://cdn.jsdelivr.net/gh/MatinGhanbari/v2ray-configs@main/subscriptions/filtered/subs/ss.txt |
+| 9 | https://ghfast.top/https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/shadowsocks.txt |
+| 10 | https://cdn.jsdelivr.net/gh/geek-spot/Free-Config@main/ss |
