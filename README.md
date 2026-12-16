@@ -34,6 +34,18 @@ python3 refresh_sub.py --max-test 150 --workers 12 -n 12
 
 需要 `xray` 在同一目录（或用 `--xray` 指定）。输出 `sub.txt`（base64）和 `sub_plain.txt`（明文）。
 
+
+https://v2rayfree.cc/sub/ss.txt
+https://radarhub.top/by-protocol/shadowsocks.txt
+https://leidahub.top/by-protocol/shadowsocks.txt
+https://raw.githubusercontent.com/zengfr/free-vpn-subscribe/main/vpn_sub_shadowsocks.txt
+https://raw.githubusercontent.com/zengfr/free-vpn-subscribe/main/vpn_sub_raw_shadowsocks.txt
+https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/shadowsocks_base64.txt
+https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/shadowsocks.txt
+https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/ss.txt
+https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/shadowsocks.txt
+https://raw.githubusercontent.com/geek-spot/Free-Config/main/ss
+
 ## 限制
 
 - Padavan 只认 SS / SSR。vmess、vless、trojan、hysteria2 无法转成 ss，协议由服务器决定。
