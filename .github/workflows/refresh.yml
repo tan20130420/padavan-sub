@@ -4,10 +4,12 @@ on:
   schedule:
     - cron: "17 */6 * * *"      # 每 6 小时跑一次
   workflow_dispatch:             # 也可以在 Actions 页面手动点一次
-  push:                          # 改脚本/改配置时立刻跑一次（只监听这两个文件，避免自己提交自己触发）
+  push:                          # 改脚本/配置/源清单时立刻跑一次（这些是输入文件，不会自己改自己）
     paths:
       - '.github/workflows/refresh.yml'
       - 'refresh_sub.py'
+      - 'sources.txt'
+      - 'pool.txt'
 
 permissions:
   contents: write
@@ -24,7 +26,7 @@ jobs:
           unzip -oq xray.zip xray
           chmod +x xray
 
-      - name: 生成 sub.txt（默认 pool 模式：存量池免测直通）
+      - name: 生成 sub.txt（默认 pool 模式：pool.txt + sources.txt 免测直通）
         run: python3 refresh_sub.py --mode pool -n 12
 
       - name: 提交（内容变了才提交）
