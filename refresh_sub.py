@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-refresh_sub.py —— 从一堆免费订阅源里捞 ss 节点，生成一份 Padavan 能订阅的文件。
+refresh_sub.py —— 维护一份 Padavan 能直接订阅的 ss 节点列表（sub.txt / sub_plain.txt）。
 
-策略（重要）：
-  GitHub Actions 的测点在国外，测出来的是「美国能不能连上这个节点」，
-  跟「国内能不能用」不是一回事。所以默认 --mode pool：
-  存量池（SOURCES 第 1 项，人工验证过国内可用）直接入选，不在国外重测；
-  免费源只在存量池有空位或抓取失败时补位。
+为什么这么设计：
+  1. GitHub Actions 的测点在国外，测的是「美国能不能连上」，不等于「国内能不能用」。
+     所以默认 --mode pool：存量池（pool.txt）直接入选，不在海外重测。
+  2. aka 那种短链对海外 IP 不一定可访，所以存量池同时落一份在仓库里的 pool.txt，
+     两个都读，哪个能读到用哪个。
+
+模式：
+  pool   （默认）pool.txt / aka 短链 直通，不在海外测
+  mixed  存量池直通 + 免费源测过的补位
+  free   只走免费源（会删掉存量池）
 
 用法：
-  python3 refresh_sub.py                      # 默认 pool 模式
-  python3 refresh_sub.py --mode mixed         # 存量池 + 免费源测出的补位
-  python3 refresh_sub.py --mode free          # 只走免费源（会删掉存量池）
-  python3 refresh_sub.py --max-test 60 -n 8
+  python3 refresh_sub.py
+  python3 refresh_sub.py --mode mixed -n 16
+  python3 refresh_sub.py --mode free --max-test 200
   python3 refresh_sub.py --sources my.txt --xray ./xray
 
 依赖：python3、curl、xray（Xray-core）。
@@ -36,11 +40,15 @@ import urllib.request
 from urllib.parse import unquote
 
 # ----------------------------------------------------------------------------
-# 源列表：第 1 项是存量池，其余是免费公开源
-# 带日期变量的源（如 xxx/sub/20261102-v2ray.txt）不适合，别放进来
+# 存量池：仓库里的 pool.txt 最可靠；aka 短链作为线上更新渠道，海外不一定能取
 # ----------------------------------------------------------------------------
-SOURCES = [
+POOL_SOURCES = [
+    "pool.txt",
     "https://aka.doubaocdn.com/s/SiXPzjEEBM",
+]
+
+# 免费公开源（只能证明「海外能连」，国内能否用不保证，默认不参与）
+FREE_SOURCES = [
     "https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub",
     "https://cdn.jsdelivr.net/gh/free18/v2ray@main/v.txt",
     "https://www.ermao.net/sub/v2ray/ermao.net",
@@ -51,6 +59,8 @@ SOURCES = [
     "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt",
     "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
 ]
+
+SOURCES = POOL_SOURCES + FREE_SOURCES
 
 # Padavan 里 shadowsocks-libev 3.3.x 能跑的加密方式（SS2022 的 2022-blake3-* 不行）
 SUPPORTED_METHODS = {
@@ -136,9 +146,14 @@ def _parse_ss(link: str):
 
 
 def fetch(src: str, timeout=25) -> str:
-    req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read()
+    """支持本地文件和 http(s)。"""
+    if src.startswith("http://") or src.startswith("https://"):
+        req = urllib.request.Request(src, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    else:
+        with open(src, "rb") as f:
+            raw = f.read()
     text = raw.decode("utf-8", errors="ignore")
     if "ss://" not in text:                      # 整份 base64 的订阅
         dec = b64decode_any(text)
@@ -206,7 +221,7 @@ def test_node(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sources", help="自定义源清单文件（一行一个 URL）")
+    ap.add_argument("--sources", help="自定义源清单文件（一行一个 URL，全部当免费源）")
     ap.add_argument("--mode", choices=["pool", "mixed", "free"], default="pool",
                     help="pool=只用存量池(默认) / mixed=存量池+免费源补位 / free=只用免费源")
     ap.add_argument("-n", "--top", type=int, default=12, help="最终保留几个节点（默认 12）")
@@ -221,19 +236,23 @@ def main():
     if not os.path.exists(args.xray):
         sys.exit(f"找不到 xray: {args.xray}，用 --xray 指定路径")
 
-    sources = SOURCES
     if args.sources:
         with open(args.sources, encoding="utf-8") as f:
-            sources = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+            src_list = [(l.strip(), 1) for l in f
+                        if l.strip() and not l.startswith("#")]
+    elif args.mode == "free":
+        src_list = [(s, 1) for s in FREE_SOURCES]
+    else:
+        src_list = [(s, 0) for s in POOL_SOURCES] + [(s, 1) for s in FREE_SOURCES]
 
     # ---- 1. 抓取 ----
     nodes, seen = [], set()
-    print(f"[1/4] 抓取 {len(sources)} 个订阅源")
-    for i, src in enumerate(sources, 1):
+    print(f"[1/4] 抓取 {len(src_list)} 个源")
+    for i, (src, prio) in enumerate(src_list, 1):
         try:
             text = fetch(src)
         except Exception as e:
-            print(f"      ({i}) 失败 {src[:60]} -> {type(e).__name__}")
+            print(f"      ({i}) 失败 {src[:58]} -> {type(e).__name__}")
             continue
         cnt = 0
         for link in SS_RE.findall(text):
@@ -244,12 +263,12 @@ def main():
             if key in seen:
                 continue
             seen.add(key)
-            n["prio"] = 0 if i == 1 else 1   # 第 1 个源 = 存量池
+            n["prio"] = prio
             nodes.append(n)
             cnt += 1
-        print(f"      ({i}) +{cnt:3d}  {src[:60]}")
+        print(f"      ({i}) +{cnt:3d}  {'池' if prio == 0 else '免'}  {src[:58]}")
 
-    print(f"      去重后可用格式的 ss 节点共 {len(nodes)} 个")
+    print(f"      去重后共 {len(nodes)} 个 ss 节点")
     if not nodes:
         sys.exit("一个 ss 节点都没抓到，检查源是否失效")
 
@@ -260,16 +279,16 @@ def main():
     chosen = []
     if args.mode in ("pool", "mixed") and pool:
         chosen = [(n, 0.0) for n in pool[:args.top]]
-        print(f"[2/4] 存量池直通 {len(chosen)} 个（国内已验证，不在国外测点重测）")
+        print(f"[2/4] 存量池直通 {len(chosen)} 个（国内已验证，不在海外重测）")
     elif args.mode != "free":
-        print("[2/4] 存量池抓不到（可能短链过期），改用免费源")
+        print("[2/4] 存量池为空，退到免费源")
 
     slots = args.top - len(chosen)
     if slots > 0 and others:
         random.shuffle(others)
         cand = others[:max(1, args.max_test)]
         print(f"[2/4] 连通性测试 {len(cand)} 个（并发 {args.workers}，"
-              f"每个 {args.timeout}s，测 {TEST_URL}）")
+              f"每个 {args.timeout}s）")
         tasks = [(n, args.base_port + i, args.xray, args.timeout, TEST_URL)
                  for i, n in enumerate(cand)]
         ok_nodes, done = [], 0
@@ -285,7 +304,7 @@ def main():
 
     print(f"[3/4] 本轮入选 {len(chosen)} 个")
     if not chosen:
-        sys.exit("这一轮没选出节点：存量池抓不到，免费源也没测出能用的")
+        sys.exit("这一轮没选出节点：存量池为空，免费源也没测出能用的")
 
     # ---- 3. 输出 ----
     os.makedirs(args.outdir, exist_ok=True)
@@ -293,11 +312,10 @@ def main():
     sub = os.path.join(args.outdir, "sub.txt")
     lines = []
     for node, _ in chosen:
-        host = node["host"]
         userinfo = base64.b64encode(
             f"{node['method']}:{node['password']}".encode()).decode().rstrip("=")
         name = node["name"].replace(" ", "_")
-        lines.append(f"ss://{userinfo}@{host}:{node['port']}#{name}")
+        lines.append(f"ss://{userinfo}@{node['host']}:{node['port']}#{name}")
 
     with open(plain, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -306,10 +324,9 @@ def main():
     with open(sub, "wb") as f:
         f.write(blob + b"\n")
 
-    print(f"[4/4] 输出：{sub}（base64，路由器直接订阅）")
-    print(f"            {plain}（明文，方便自己看）")
+    print(f"[4/4] 输出：{sub}（base64）、{plain}（明文）")
     for node, cost in chosen:
-        tag = "存量池" if cost == 0.0 else f"{cost:5.2f}s"
+        tag = "池" if cost == 0.0 else f"{cost:5.2f}s"
         print(f"  {tag:>8}  {node['host']}:{node['port']}  {node['method']}")
 
 
