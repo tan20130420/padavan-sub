@@ -4,14 +4,17 @@
 refresh_sub.py —— 维护一份 Padavan 能直接订阅的 ss 节点列表（sub.txt / sub_plain.txt）。
 
 源分三类：
-  1. 存量池：pool.txt（仓库里，节点原文）+ aka 短链兜底 —— 直通，不在海外重测
-  2. sources.txt：你自己往里加的订阅地址，一行一个 —— 枚举节点也直通
+  1. 存量池：pool.txt（仓库里，节点原文，一行一条 ss://）—— 直通，不在海外重测
+  2. sources.txt：你自己往里加的订阅地址，一行一个 —— 枚举出节点也直通
   3. FREE_SOURCES：免费公开源 —— 只在 mixed/free 模式下拿海外测点跑一圈补位
 
+想删节点：直接从 pool.txt 里删那一行（或从 sources.txt 删那一行）即可。
+（之前还有一个 aka 短链兼底，已去掉：不去掉的话删了也会被它拉回来）
+
 模式：
-  pool   （默认）存量池 + sources.txt 直通
+  pool   （默认）pool.txt + sources.txt 直通
   mixed  存量池直通 + 免费源测过的补位
-  free   只走免费源（会删掉存量池）
+  free   只走免费源
 
 用法：
   python3 refresh_sub.py
@@ -41,11 +44,11 @@ from urllib.parse import unquote
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ----------------------------------------------------------------------------
-# 存量池：仓库里的 pool.txt 最可靠；aka 短链作为线上更新渠道，海外不一定能取
+# 存量池：仓库里的 pool.txt，里面是节点原文（一行一条 ss://）
+# 唯一源，删哪行哪行就真的没了
 # ----------------------------------------------------------------------------
 POOL_SOURCES = [
     "pool.txt",
-    "https://aka.doubaocdn.com/s/SiXPzjEEBM",
 ]
 
 # 你自己后续添加的订阅地址（一行一个），节点直通
